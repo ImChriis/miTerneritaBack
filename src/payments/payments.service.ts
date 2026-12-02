@@ -48,6 +48,8 @@ import { existsSync } from 'fs';
 import { createHash } from 'crypto';
 import { Code } from '../code/entities/code.entity';
 import { Asiento } from '../salon/entities/asiento.entity';
+import { MesaZona } from '../salon/entities/mesa-zona.entity';
+import { MESA_DE_ASIENTO } from '../salon/plano';
 import { generateQrPng } from '../mail/qr';
 import { firmarEntrada } from './entrada-publica';
 import { Workbook } from 'exceljs';
@@ -437,7 +439,13 @@ export class PaymentsService {
       ...(idUserPropio ? { idUser: Not(idUserPropio) } : {}),
     });
 
-    const vendidas = Number(row?.vendidas ?? 0) + Number(apartadas ?? 0);
+    // Preventa fuera del sistema (puestos "por fuera" del mapa): tambien ocupa cupo.
+    const porFuera = await manager.getRepository(Asiento).count({
+      where: { idEvents: event.idEvents, idUser: 0, idPayment: IsNull() },
+    });
+
+    const vendidas =
+      Number(row?.vendidas ?? 0) + Number(apartadas ?? 0) + porFuera;
     const solicitadas = lines.reduce((sum, line) => sum + line.cantidad, 0);
     const disponibles = Math.max(event.capacity - vendidas, 0);
 
@@ -578,7 +586,9 @@ export class PaymentsService {
         COALESCE((SELECT SUM(COALESCE(pd.ticketNum, 1)) FROM paymentdetails pd
           INNER JOIN payment p ON p.idPayment = pd.idPayment
           WHERE p.idEvents = e.idEvents AND p.status IN (?, ?)
-            AND p.isDeleted = 0 AND pd.isDeleted = 0), 0) AS vendidas,
+            AND p.isDeleted = 0 AND pd.isDeleted = 0), 0)
+          + (SELECT COUNT(*) FROM asiento a WHERE a.idEvents = e.idEvents
+            AND a.idUser = 0 AND a.idPayment IS NULL) AS vendidas,
         COALESCE((SELECT SUM(r.cantidad) FROM reserva r
           WHERE r.idEvents = e.idEvents AND r.vence > ?), 0) AS apartadas
       FROM events e`,
@@ -679,6 +689,7 @@ export class PaymentsService {
     const suma = (l: { total: number }[]) =>
       fromCents(l.reduce((s, x) => s + toCents(x.total), 0));
     const cupo = (await this.disponibilidad())[idEvents];
+    const porFuera = await this.porFueraPorZona(idEvents);
 
     return {
       evento: {
@@ -689,7 +700,8 @@ export class PaymentsService {
         salon: evento.room,
         categoria: evento.category,
         capacidad: evento.capacity,
-        vendidas: cupo?.vendidas ?? 0,
+        // Emitidas en el sistema: el cupo ya suma lo vendido por fuera.
+        vendidas: Math.max((cupo?.vendidas ?? 0) - porFuera.total, 0),
       },
       entradas: lineasEntradas,
       consumo: lineasConsumo,
@@ -703,6 +715,45 @@ export class PaymentsService {
         consumo: suma(lineasConsumo),
         general: suma([...lineasEntradas, ...lineasConsumo]),
       },
+      // Preventa fuera del sistema (marcada en el mapa del salon): sin monto.
+      porFuera,
+    };
+  }
+
+  /**
+   * Puestos vendidos por fuera de un evento (fila apartada sin usuario y sin
+   * pago), agrupados por la zona de su mesa.
+   */
+  private async porFueraPorZona(
+    idEvents: number,
+  ): Promise<{ total: number; zonas: { nombre: string; cantidad: number }[] }> {
+    const asientos = await this.dataSource.getRepository(Asiento).find({
+      where: { idEvents, idUser: 0, idPayment: IsNull() },
+      select: { asiento: true },
+    });
+    if (!asientos.length) return { total: 0, zonas: [] };
+    const zonas = await this.dataSource
+      .getRepository(MesaZona)
+      .find({ where: { idEvents } });
+    const ticketDeMesa = new Map(zonas.map((z) => [z.mesa, z.idTicket]));
+    const ids = [...new Set(zonas.map((z) => z.idTicket))];
+    const tickets = ids.length
+      ? await this.dataSource
+          .getRepository(Ticket)
+          .find({ where: { idTicket: In(ids) } })
+      : [];
+    const nombre = new Map(tickets.map((t) => [t.idTicket, t.name]));
+    const conteo = new Map<string, number>();
+    for (const { asiento } of asientos) {
+      const id = ticketDeMesa.get(MESA_DE_ASIENTO.get(asiento) ?? -1);
+      const zona = (id !== undefined && nombre.get(id)) || 'Sin zona';
+      conteo.set(zona, (conteo.get(zona) ?? 0) + 1);
+    }
+    return {
+      total: asientos.length,
+      zonas: [...conteo]
+        .map(([n, cantidad]) => ({ nombre: n, cantidad }))
+        .sort((a, b) => b.cantidad - a.cantidad),
     };
   }
 
