@@ -19,6 +19,7 @@ import {
   MAX_CANTIDAD_CONSUMO,
 } from '../payments/dto/create-payment-consumo.dto';
 import {
+  CONSUMO_MINIMO_POR_PERSONA,
   MenuEvento,
   PRODUCTO_DISPONIBLE,
   SeccionMenu,
@@ -79,8 +80,13 @@ export class ConsumeDetailsService {
     if (!event) {
       throw new NotFoundException('Evento no encontrado');
     }
+    // Ticketera externa: el front pide el minimo antes de dejar pagar.
+    const externo = {
+      minimoPorPersona: event.ticketeraUrl ? CONSUMO_MINIMO_POR_PERSONA : 0,
+      ticketeraUrl: event.ticketeraUrl ?? null,
+    };
     if (event.consumo !== 1) {
-      return { idEvents, consumo: false, secciones: [] };
+      return { idEvents, consumo: false, secciones: [], ...externo };
     }
 
     const [comidas, bebidas] = await Promise.all([
@@ -118,6 +124,7 @@ export class ConsumeDetailsService {
       idEvents,
       consumo: true,
       secciones: secciones.filter((s) => s.productos.length > 0),
+      ...externo,
     };
   }
 

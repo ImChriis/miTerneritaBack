@@ -6,7 +6,7 @@
     <!-- Base clara a proposito: Gmail movil invierte los correos oscuros y los deja ilegibles. -->
     <meta name="color-scheme" content="light only"/>
     <meta name="supported-color-schemes" content="light"/>
-    <title>Tu entrada para {{eventName}}</title>
+    <title>{{#if ticketeraUrl}}Tu consumo{{else}}Tu entrada{{/if}} para {{eventName}}</title>
   </head>
   <body style="margin:0;padding:0;background:#f2efe8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;color:#16151a;">
     <div style="display:none;max-height:0;overflow:hidden;">Pago aprobado. Tu QR para {{eventName}} está listo.</div>
@@ -30,7 +30,10 @@
               <td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e4dfd4;border-radius:16px;padding:24px 22px;">
                 <div style="font-size:11px;font-weight:700;letter-spacing:2px;color:#2f54eb;">&#10003; PAGO APROBADO</div>
                 <h1 style="margin:8px 0 6px;font-size:26px;line-height:1.2;color:#16151a;">{{eventName}}</h1>
-                <p style="margin:0;font-size:15px;line-height:1.5;color:#57544e;">¡Hola {{userName}}! Ya tienes tu lugar. Te esperamos.</p>
+                <p style="margin:0;font-size:15px;line-height:1.5;color:#57544e;">¡Hola {{userName}}! {{#if ticketeraUrl}}Tu consumo está listo.{{else}}Ya tienes tu lugar.{{/if}} Te esperamos.</p>
+                {{#if ticketeraUrl}}
+                <p style="margin:12px 0 0;font-size:15px;line-height:1.5;color:#16151a;">Este QR es tu consumo pre-pagado. La entrada del evento se compra aparte en <a href="{{ticketeraUrl}}" style="color:#2f54eb;">{{ticketeraUrl}}</a> y te la pedirán en la puerta.</p>
+                {{/if}}
 
                 <!-- Datos: una columna, se lee bien en cualquier pantalla -->
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:18px;">

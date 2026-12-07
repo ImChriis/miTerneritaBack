@@ -68,6 +68,8 @@ export class EventsService {
 
   async create(createEventDto: CreateEventDto): Promise<Event> {
     const event = this.eventsRepository.create(createEventDto);
+    // Con ticketera externa lo unico que se vende aqui es consumo.
+    if (event.ticketeraUrl) event.consumo = 1;
     return this.eventsRepository.save(event);
   }
 
@@ -97,6 +99,8 @@ export class EventsService {
     const event = await this.findOne(id);
     const anteriores = EVENT_IMAGES.map((campo) => event[campo]);
     Object.assign(event, updateEventDto);
+    // Con ticketera externa lo unico que se vende aqui es consumo.
+    if (event.ticketeraUrl) event.consumo = 1;
     const saved = await this.eventsRepository.save(event);
 
     // Las imagenes reemplazadas se borran del disco cuando ya no las usa

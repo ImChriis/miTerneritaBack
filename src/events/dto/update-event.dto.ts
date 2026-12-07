@@ -5,6 +5,8 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsUrl,
+  MaxLength,
   Min,
   Matches,
 } from 'class-validator';
@@ -100,4 +102,17 @@ export class UpdateEventDto {
   @Type(() => Date)
   @IsDate()
   readonly cierreVenta?: Date;
+
+  /** Con ticketera externa la web solo vende consumo; '' o 'null' la borran y si no viene se conserva. */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => {
+    const url = typeof value === 'string' ? value.trim() : value;
+    return url === '' || url === 'null' ? null : url;
+  })
+  @IsUrl(
+    { require_protocol: true, protocols: ['http', 'https'] },
+    { message: 'ticketeraUrl debe ser una URL completa (https://...)' },
+  )
+  @MaxLength(500)
+  readonly ticketeraUrl?: string | null;
 }

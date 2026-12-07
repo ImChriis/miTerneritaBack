@@ -40,6 +40,7 @@ import { DocumentSequence } from './entities/document-sequence.entity';
 import { Configuration } from '../configuration/entities/configuration.entity';
 import { formatDocumentNumber } from './document-number';
 import { ACCESO_POR_BOTELLA, personasConAcceso } from '../consumeDetails/menu';
+import { TICKET_CONSUMO, validarConsumoExterno } from './consumo-externo';
 import {
   comprobantePath,
   MIME_POR_EXTENSION,
@@ -105,6 +106,7 @@ export class PaymentsService {
       items: itemsRecibidos,
       consumos,
       asientos,
+      personas,
       ...paymentData
     } = createPaymentDto;
 
@@ -151,6 +153,8 @@ export class PaymentsService {
           throw new NotFoundException('Evento no encontrado');
         }
         assertVentaAbierta(event, requester.role === 'admin');
+        // Ticketera externa: la entrada se compra fuera y aqui solo el consumo.
+        const externo = !!event.ticketeraUrl;
 
         // Registro asistido: el admin apartó los puestos a su nombre (el cliente
         // puede no existir aún). Con el evento ya bloqueado se sueltan para
@@ -211,7 +215,8 @@ export class PaymentsService {
           : [];
         const ticketsById = new Map(tickets.map((t) => [t.idTicket, t]));
 
-        const lines: PaymentLine[] = items.map((item) => {
+        // Externo: no se miran, validarConsumoExterno las rechaza con su propio mensaje.
+        const lines: PaymentLine[] = (externo ? [] : items).map((item) => {
           const ticket = ticketsById.get(item.idTicket);
           if (!ticket) {
             throw new NotFoundException(
@@ -246,6 +251,22 @@ export class PaymentsService {
           consumos ?? [],
         );
 
+        // "Consumo" x personas sin costo: el QR reusa el canje de entradas en puerta y barra.
+        if (externo) {
+          const cantidad = validarConsumoExterno({
+            items,
+            asientos,
+            personas,
+            consumos: consumoLines,
+          });
+          lines.push({
+            ticket: await this.ticketConsumo(manager, event),
+            cantidad,
+            precio: 0,
+            total: 0,
+          });
+        }
+
         // Las botellas con acceso (Old Parr Silver = 6 personas) traen esas
         // entradas General sin costo: cuentan para el aforo y entran con el QR.
         // Si van mas personas, el resto compra entrada.
@@ -253,7 +274,7 @@ export class PaymentsService {
           (suma, line) => suma + personasConAcceso(line.drink) * line.cantidad,
           0,
         );
-        if (accesos > 0) {
+        if (accesos > 0 && !externo) {
           lines.push({
             ticket: await this.entradaGeneral(manager, event),
             cantidad: accesos,
@@ -272,10 +293,13 @@ export class PaymentsService {
         if (requester.role !== 'admin') {
           await this.assertTopeCliente(manager, event, idUser, lines);
         }
-        await this.assertCapacity(manager, event, lines, idUser);
+        // Con ticketera externa el aforo lo controla ella.
+        if (!externo) {
+          await this.assertCapacity(manager, event, lines, idUser);
+        }
         // El admin vende en taquilla sin mapa: se le asignan puestos libres.
         const puestos =
-          requester.role === 'admin' && !asientos?.length
+          requester.role === 'admin' && !asientos?.length && !externo
             ? await this.salonService.asignarLibres(
                 manager,
                 event.idEvents,
@@ -386,6 +410,33 @@ export class PaymentsService {
   }
 
   /**
+   * El ticket "Consumo" del evento con ticketera externa; se crea con la primera
+   * compra (status 0: nunca sale a la venta). El evento ya esta bloqueado, asi
+   * que dos compras simultaneas no lo duplican.
+   */
+  private async ticketConsumo(
+    manager: EntityManager,
+    event: Event,
+  ): Promise<Ticket> {
+    const repo = manager.getRepository(Ticket);
+    const existente = await repo.findOne({
+      where: { idEvents: event.idEvents, name: TICKET_CONSUMO, activo: 1 },
+      order: { idTicket: 'ASC' },
+    });
+    return (
+      existente ??
+      repo.save(
+        repo.create({
+          name: TICKET_CONSUMO,
+          price: 0,
+          status: 0,
+          idEvents: event.idEvents,
+        }),
+      )
+    );
+  }
+
+  /**
    * Reserva el siguiente numero de documento de pago.
    *
    * El UPDATE incrementa y bloquea la fila del contador en un solo paso (no hay
@@ -488,7 +539,8 @@ export class PaymentsService {
     if (suyas + solicitadas > MAX_ENTRADAS_CLIENTE) {
       throw new ConflictException(
         suyas > 0
-          ? `Maximo ${MAX_ENTRADAS_CLIENTE} entradas por persona en este evento (ya tienes ${suyas})`
+          ? // Ticketera externa: sus lineas "Consumo" cuentan personas, no entradas.
+            `Maximo ${MAX_ENTRADAS_CLIENTE} ${event.ticketeraUrl ? 'personas con consumo' : 'entradas por persona'} en este evento (ya tienes ${suyas})`
           : `Maximo ${MAX_ENTRADAS_CLIENTE} entradas por compra`,
       );
     }
@@ -514,6 +566,12 @@ export class PaymentsService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!event) throw new NotFoundException('Evento no encontrado');
+      // Con ticketera externa no hay cupo que apartar: solo se vende consumo.
+      if (event.ticketeraUrl) {
+        throw new BadRequestException(
+          'Este evento no vende entradas en la web',
+        );
+      }
       assertVentaAbierta(event, false);
       await this.assertCapacity(manager, event, [{ cantidad }], idUser);
 
@@ -571,7 +629,10 @@ export class PaymentsService {
    * vendidas = pagos Pendiente y Aprobado (mismo criterio que assertCapacity);
    * apartadas = apartados vigentes de quien esta pagando.
    */
-  async disponibilidad(): Promise<
+  async disponibilidad(
+    /** El reporte cuenta tambien las personas de consumo de los externos. */
+    incluirExternos = false,
+  ): Promise<
     Record<number, { capacidad: number; vendidas: number; apartadas: number }>
   > {
     const filas = await this.dataSource.query<
@@ -591,8 +652,15 @@ export class PaymentsService {
             AND a.idUser = 0 AND a.idPayment IS NULL) AS vendidas,
         COALESCE((SELECT SUM(r.cantidad) FROM reserva r
           WHERE r.idEvents = e.idEvents AND r.vence > ?), 0) AS apartadas
-      FROM events e`,
-      [PaymentStatus.Pendiente, PaymentStatus.Aprobado, new Date()],
+      FROM events e
+      -- Con ticketera externa el aforo es de ella: sus "Consumo" no dan SOLD OUT.
+      WHERE ? OR e.ticketeraUrl IS NULL`,
+      [
+        PaymentStatus.Pendiente,
+        PaymentStatus.Aprobado,
+        new Date(),
+        incluirExternos,
+      ],
     );
     return Object.fromEntries(
       filas.map((f) => [
@@ -625,11 +693,12 @@ export class PaymentsService {
     if (!evento) throw new NotFoundException('Evento no encontrado');
 
     const aprobado = PaymentStatus.Aprobado;
-    // Las entradas que regala una botella con acceso van en su propia linea.
+    // Las entradas que regala una botella con acceso van en su propia linea
+    // ("Consumo" tambien cuesta 0 pero no viene de una botella).
     const entradas = await this.dataSource.query<
       { nombre: string; cantidad: string; total: string }[]
     >(
-      `SELECT IF(pd.precio = 0, CONCAT(t.name, ' (incluida con botella)'), t.name) AS nombre,
+      `SELECT IF(pd.precio = 0 AND t.name <> ?, CONCAT(t.name, ' (incluida con botella)'), t.name) AS nombre,
         SUM(COALESCE(pd.ticketNum, 1)) AS cantidad, SUM(pd.total) AS total
       FROM paymentdetails pd
       INNER JOIN payment p ON p.idPayment = pd.idPayment
@@ -637,7 +706,7 @@ export class PaymentsService {
       WHERE p.idEvents = ? AND p.status = ? AND p.isDeleted = 0 AND pd.isDeleted = 0
       GROUP BY nombre
       ORDER BY total DESC`,
-      [idEvents, aprobado],
+      [TICKET_CONSUMO, idEvents, aprobado],
     );
     const consumo = await this.dataSource.query<
       {
@@ -688,7 +757,7 @@ export class PaymentsService {
     }));
     const suma = (l: { total: number }[]) =>
       fromCents(l.reduce((s, x) => s + toCents(x.total), 0));
-    const cupo = (await this.disponibilidad())[idEvents];
+    const cupo = (await this.disponibilidad(true))[idEvents];
     const porFuera = await this.porFueraPorZona(idEvents);
 
     return {
@@ -861,10 +930,12 @@ export class PaymentsService {
 
         // Un pago Rechazado libero su cupo. Si se reactiva (Pendiente o
         // Aprobado) vuelve a ocupar aforo: antes no se revisaba y se podia
-        // vender por encima de la capacidad del evento.
+        // vender por encima de la capacidad del evento. Con ticketera externa
+        // el aforo es de ella (sus lineas "Consumo" no ocupan cupo).
         if (
           actual.status === PaymentStatus.Rechazado &&
-          updateStatusDto.status !== PaymentStatus.Rechazado
+          updateStatusDto.status !== PaymentStatus.Rechazado &&
+          !payment.idEvents?.ticketeraUrl
         ) {
           const event = await manager.getRepository(Event).findOneOrFail({
             where: { idEvents: payment.idEvents.idEvents },
@@ -1135,6 +1206,8 @@ export class PaymentsService {
         fecha: pago.idEvents?.date,
         hora: pago.idEvents?.time,
         salon: pago.idEvents?.room ?? null,
+        // Con valor, este QR es solo el consumo: la entrada se pide aparte.
+        ticketeraUrl: pago.idEvents?.ticketeraUrl ?? null,
       },
       entradas: [...entradas].map(([nombre, cantidad]) => ({
         nombre,

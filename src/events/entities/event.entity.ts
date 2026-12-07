@@ -58,4 +58,8 @@ export class Event {
   /** Desde este momento no se aparta ni se compra. null = sin cierre. */
   @Column({ type: 'datetime', nullable: true })
   cierreVenta: Date | null;
+
+  /** URL de la ticketera externa; si tiene valor, la web solo vende consumo para este evento. */
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  ticketeraUrl: string | null;
 }

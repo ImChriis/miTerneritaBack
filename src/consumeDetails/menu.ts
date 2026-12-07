@@ -27,6 +27,9 @@ export const ACCESO_POR_BOTELLA = false;
 export const personasConAcceso = (drink?: Drink | null): number =>
   ACCESO_POR_BOTELLA ? (drink?.personas ?? 0) : 0;
 
+/** Consumo minimo (USD/REF) por persona en eventos con ticketera externa. */
+export const CONSUMO_MINIMO_POR_PERSONA = 10;
+
 /** Una tarjeta del menu: lo justo para pintarla y anadirla al carrito. */
 export interface ProductoMenu {
   /**
@@ -57,4 +60,8 @@ export interface MenuEvento {
   consumo: boolean;
   /** 'Comidas' y luego una por categoria de bebida, sin secciones vacias. */
   secciones: SeccionMenu[];
+  /** USD por persona que exige la compra; 0 = sin minimo (evento normal). */
+  minimoPorPersona: number;
+  /** Con valor, la entrada se compra alli y aqui solo el consumo. */
+  ticketeraUrl: string | null;
 }

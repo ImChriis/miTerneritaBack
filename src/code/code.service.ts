@@ -49,6 +49,8 @@ export interface EstadoEntrada {
   agotada: boolean;
   /** Desglose por tipo: "General 7/10, VIP 5/5". */
   entradas: EstadoEntradaTipo[];
+  /** Con valor, el QR es solo consumo: la entrada de la ticketera externa se pide aparte. */
+  ticketeraUrl: string | null;
 }
 
 type LineaResumen = { idTicket: number; tipo: string; cantidad: number };
@@ -206,6 +208,7 @@ function construirEstado(
     restantes: ticketCount - usadas,
     agotada: ticketCount - usadas === 0,
     entradas,
+    ticketeraUrl: payment.idEvents?.ticketeraUrl ?? null,
   };
 }
 
@@ -314,6 +317,7 @@ export class CodeService {
         eventDate: payment.idEvents?.date,
         eventTime: payment.idEvents?.time,
         eventRoom: payment.idEvents?.room,
+        ticketeraUrl: payment.idEvents?.ticketeraUrl,
         token,
       });
     } else {

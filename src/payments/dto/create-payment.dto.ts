@@ -9,6 +9,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
   Min,
   ValidateNested,
@@ -165,4 +166,13 @@ export class CreatePaymentDto {
   @IsArray({ message: 'consumos debe ser una lista' })
   @ValidateNested({ each: true })
   readonly consumos?: CreatePaymentConsumoDto[];
+
+  /** Solo eventos con ticketera externa: personas para las que es el consumo. */
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  // = MAX_ENTRADAS_CLIENTE; importarlo de payments.service crearia un ciclo de imports.
+  @Max(10)
+  @Type(() => Number)
+  readonly personas?: number;
 }

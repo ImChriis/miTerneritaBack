@@ -27,6 +27,8 @@ export interface SendEntryPassOptions {
   eventDate?: string;
   eventTime?: string;
   eventRoom?: string;
+  /** Evento con ticketera externa: el QR es solo el consumo pre-pagado. */
+  ticketeraUrl?: string | null;
   /** Token opaco que va codificado en el QR. */
   token: string;
 }
@@ -49,6 +51,7 @@ export class MailService {
       eventDate,
       eventTime,
       eventRoom,
+      ticketeraUrl,
       token,
     } = options;
 
@@ -57,7 +60,7 @@ export class MailService {
 
       await this.mailerService.sendMail({
         to: userEmail,
-        subject: `Tu entrada para ${eventName ?? 'el evento'}`,
+        subject: `${ticketeraUrl ? 'Tu consumo' : 'Tu entrada'} para ${eventName ?? 'el evento'}`,
         template: 'entry-pass',
         context: {
           userName: userName || 'usuario',
@@ -65,6 +68,7 @@ export class MailService {
           eventDate: formatDateOnly(eventDate),
           eventTime: hora12(eventTime),
           eventRoom: eventRoom || null,
+          ticketeraUrl: ticketeraUrl || null,
           qrCodeImage: `cid:${QR_CONTENT_ID}`,
           logoImage: `cid:${LOGO_CID}`,
           currentYear: new Date().getFullYear(),
